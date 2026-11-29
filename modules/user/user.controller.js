@@ -22,8 +22,6 @@ import {
   updateProfileSchema,
 } from "./user.validation.js";
 import authorize from "../../middlewares/authorize.js";
-import { decodeAccessToken } from "../../utils/decodeToken.js";
-import { prisma } from "../../lib/prisma.js";
 import { checkSignupEmailAvailability } from "./user.middleware.js";
 const router = Router();
 
@@ -47,6 +45,7 @@ router.patch(
 router.post("/login", validate(loginSchema), asyncWrapper(login));
 router.post(
   "/create-checkout-session",
+  authorize(["USER"]),
   validate(createCheckoutSessionSchema),
   asyncWrapper(createCheckoutSession)
 );
@@ -62,24 +61,5 @@ router.patch(
   validate(updateProfileSchema),
   asyncWrapper(updateProfile)
 );
-router.post(
-  "/test",
-  authorize(["USER"]),
-  asyncWrapper(async (req, res) => {
-    console.time("RAW_USER");
-    const obj = decodeAccessToken(req);
-    console.log(obj);
-    const user = await prisma.$queryRaw`
-      SELECT *
-      FROM "Users"
-      WHERE email = ${"ziad@gmail.com"}
-      LIMIT 1
-    `;
-
-    console.timeEnd("RAW_USER");
-    res.status(200).json(user);
-  })
-);
-
 router.get("/plan", authorize(["USER"]), asyncWrapper(getUserPlan));
 export default router;

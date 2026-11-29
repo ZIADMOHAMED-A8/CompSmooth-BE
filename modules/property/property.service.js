@@ -1,7 +1,9 @@
 
-import { toLowerCase } from "zod";
 import { prisma } from "../../lib/prisma.ts";
 import { AppError } from "../../utils/AppError.js";
+
+const FAST_API_TIMEOUT_MS = 15_000;
+const MAX_FAST_API_RESPONSE_BYTES = 1_000_000;
 
 function getFastApiBaseUrl() {
   const baseUrl =
@@ -25,18 +27,33 @@ function getFastApiKey() {
 }
 
 async function requestComps(input) {
-  const response = await fetch(`${getFastApiBaseUrl()}/comps`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": getFastApiKey(),
-    },
-    body: JSON.stringify(input),
-  });
+  let response;
 
-  const responseText = await response.text();
+  try {
+    response = await fetch(`${getFastApiBaseUrl()}/comps`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": getFastApiKey(),
+      },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(FAST_API_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+      throw new AppError("FastAPI comps backend timed out.", 504);
+    }
+
+    throw new AppError("FastAPI comps backend is unavailable.", 502);
+  }
+
+  const contentLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_FAST_API_RESPONSE_BYTES) {
+    throw new AppError("FastAPI comps backend returned an oversized response.", 502);
+  }
+
+  const responseText = await readResponseText(response);
   let data = null;
-  console.log(responseText,"fast fast")
   if (responseText) {
     try {
       data = JSON.parse(responseText);
@@ -58,6 +75,32 @@ async function requestComps(input) {
   }
 
   return data;
+}
+
+async function readResponseText(response) {
+  if (!response.body) {
+    return "";
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let text = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return text + decoder.decode();
+    }
+
+    totalBytes += value.byteLength;
+    if (totalBytes > MAX_FAST_API_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw new AppError("FastAPI comps backend returned an oversized response.", 502);
+    }
+
+    text += decoder.decode(value, { stream: true });
+  }
 }
 
 function parseAddressParts(address) {
@@ -232,7 +275,48 @@ export async function runComps(req, res) {
     compsResult
   );
 
-  const property = await prisma.$transaction(async (tx) => {
+  const property = await createPropertyAndRecordUsage(
+    userId,
+    req.subscription,
+    propertyData
+  );
+
+  res.status(201).json({
+    success: true,
+    data: {
+      property,
+      comps: compsResult,
+    },
+  });
+}
+
+async function createPropertyAndRecordUsage(userId, subscription, propertyData) {
+  if (!subscription?.plan) {
+    throw new AppError("User does not have an active plan.", 403);
+  }
+
+  const now = new Date();
+  const usagePeriodStart =
+    subscription.plan.plan === "FREE"
+      ? new Date(now.getFullYear(), now.getMonth(), 1)
+      : subscription.startDate;
+
+  return prisma.$transaction(async (tx) => {
+    // Serialize quota checks per user, so concurrent requests cannot both pass
+    // the count and then each create a usage record.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+
+    const used = await tx.usage_logs.count({
+      where: {
+        userId,
+        createdAt: { gte: usagePeriodStart },
+      },
+    });
+
+    if (used >= subscription.plan.monthly_request_limit) {
+      throw new AppError("Monthly request limit has been reached.", 429);
+    }
+
     const property = await tx.properties.upsert({
       where: {
         propertyId_provider: {
@@ -269,14 +353,10 @@ export async function runComps(req, res) {
     });
 
     return property;
-  });
-
-  res.status(201).json({
-    success: true,
-    data: {
-      property,
-      comps: compsResult,
-    },
+  }, {
+    isolationLevel: "Serializable",
+    maxWait: 10000,
+    timeout: 10000,
   });
 }
 

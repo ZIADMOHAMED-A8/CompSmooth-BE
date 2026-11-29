@@ -1,5 +1,5 @@
-import {AppError} from "../utils/appError.js"
-import { decodeAccessToken } from "../utils/decodeToken.js"
+import { AppError } from "../utils/AppError.js";
+import { decodeAccessToken } from "../utils/decodeToken.js";
 
 function authorize(roles){
     return (req,res,next)=>{

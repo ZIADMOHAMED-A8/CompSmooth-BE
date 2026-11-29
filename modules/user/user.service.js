@@ -8,7 +8,7 @@ import {
   verifyOtpVerificationToken,
   verifyRefreshToken,
 } from "../../utils/jwt.js";
-import stripe from "../../utils/stripe.js";
+import { getStripeClient } from "../../utils/stripe.js";
 import { decodeAccessToken } from "../../utils/decodeToken.js";
 import { fetchUser } from "../../utils/fetchUser.js";
 function serializeUser(user) {
@@ -233,8 +233,6 @@ export async function login(req, res) {
   let existingUser = await fetchUser({
     email:data.email
   })
-  console.log(existingUser);
-
   if (!existingUser) {
     throw new AppError("User does not exist.", 404);
   }
@@ -415,16 +413,18 @@ export async function updateProfile(req, res) {
   });
 }
 
-function getCheckoutUrls(req) {
-  const fallbackBaseUrl = `${req.protocol}://${req.get("host")}`;
+function getCheckoutUrls() {
+  const { STRIPE_SUCCESS_URL: successUrl, STRIPE_CANCEL_URL: cancelUrl } =
+    process.env;
 
-  return {
-    successUrl:
-      process.env.STRIPE_SUCCESS_URL ||
-      `${fallbackBaseUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
-    cancelUrl:
-      process.env.STRIPE_CANCEL_URL || `${fallbackBaseUrl}/checkout/cancel`,
-  };
+  if (!successUrl || !cancelUrl) {
+    throw new AppError(
+      "STRIPE_SUCCESS_URL and STRIPE_CANCEL_URL must be configured.",
+      500
+    );
+  }
+
+  return { successUrl, cancelUrl };
 }
 
 function buildLineItem(plan) {
@@ -476,7 +476,7 @@ async function getSubscriptionPeriod(session) {
 
   const subscription =
     typeof session.subscription === "string"
-      ? await stripe.subscriptions.retrieve(session.subscription)
+      ? await getStripeClient().subscriptions.retrieve(session.subscription)
       : session.subscription;
 
   const startDate =
@@ -595,9 +595,6 @@ export async function createCheckoutSession(req, res,next) {
   const { planId } = req.body;
   const { userId } = decodeAccessToken(req);
   const {plan:currentPlan}=await getPlan(req)
-  console.log(currentPlan)
-  console.log(String(currentPlan.id))
-
   if(String(process.env.FREE_PLAN_ID)===String(planId)){
     return next(new AppError('you cant subscribe to free plan',400))
     
@@ -626,9 +623,9 @@ export async function createCheckoutSession(req, res,next) {
     throw new AppError("Plan does not exist.", 404);
   }
 
-  const { successUrl, cancelUrl } = getCheckoutUrls(req);
+  const { successUrl, cancelUrl } = getCheckoutUrls();
   const idempotencyKey = crypto.randomUUID()
-  const session = await stripe.checkout.sessions.create(
+  const session = await getStripeClient().checkout.sessions.create(
     {
       mode: "subscription",
       customer_email: user.email,
@@ -677,7 +674,7 @@ export async function stripeWebhook(req, res) {
   let event;
 
   try {
-    event = stripe.webhooks.constructEvent(req.body, signature, webhookSecret);
+    event = getStripeClient().webhooks.constructEvent(req.body, signature, webhookSecret);
   } catch (error) {
     throw new AppError(
       `Webhook signature verification failed: ${error.message}`,
