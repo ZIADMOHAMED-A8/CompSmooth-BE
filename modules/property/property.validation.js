@@ -9,9 +9,9 @@ export const runCompsSchema = z.object({
   body: z.object({
     address: z.string().trim().min(1, "Address is required."),
     repairs: moneySchema,
-    buying_costs: moneySchema,
-    holding_costs: moneySchema,
-    selling_costs: moneySchema,
+    buying_costs: moneySchema.optional().default(0),
+    holding_costs: moneySchema.optional().default(0),
+    selling_costs: moneySchema.optional().default(0),
     desired_profit: moneySchema,
   }),
 });

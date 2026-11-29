@@ -36,7 +36,7 @@ async function requestComps(input) {
 
   const responseText = await response.text();
   let data = null;
-
+  console.log(responseText,"fast fast")
   if (responseText) {
     try {
       data = JSON.parse(responseText);
