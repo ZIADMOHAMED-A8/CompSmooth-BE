@@ -1,6 +1,8 @@
 import "dotenv/config";
 import express from "express";
+import helmet from "helmet";
 import expressSanitizer from "express-sanitizer";
+import { rateLimit } from "express-rate-limit";
 import propertyController from "./modules/property/property.controller.js";
 import userController from "./modules/user/user.controller.js";
 import { stripeWebhook } from "./modules/user/user.service.js";
@@ -11,6 +13,44 @@ import otpController from "./modules/otp/otp.controller.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+
+function getTrustProxyHops() {
+  const configuredHops = process.env.TRUST_PROXY_HOPS;
+
+  if (configuredHops === undefined) {
+    return 0;
+  }
+
+  const hops = Number(configuredHops);
+  if (!Number.isInteger(hops) || hops < 0) {
+    throw new Error("TRUST_PROXY_HOPS must be a non-negative integer.");
+  }
+
+  return hops;
+}
+
+// Configure this to the exact number of trusted reverse proxies in production.
+// Leaving it at zero prevents clients from spoofing their IP via X-Forwarded-For.
+app.set("trust proxy", getTrustProxyHops());
+
+app.use(helmet());
+
+// Apply one shared per-IP limit before any route, including the webhook and
+// health endpoint. The in-memory store is appropriate for a single instance.
+const apiRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({
+      success: false,
+      message: "Too many requests. Please try again in a minute.",
+    });
+  },
+});
+
+app.use(apiRateLimiter);
 
 app.post(
   "/api/users/stripe-webhook",

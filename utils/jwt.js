@@ -10,6 +10,8 @@ const REFRESH_TOKEN_EXPIRES_IN = "7d";
 const OTP_VERIFICATION_TOKEN_EXPIRES_IN = "15m";
 const OTP_VERIFICATION_TOKEN_AUDIENCE = "otp-verification";
 const TOKEN_ISSUER = "compsmooth";
+const ACCESS_TOKEN_AUDIENCE = "access-token";
+const REFRESH_TOKEN_AUDIENCE = "refresh-token";
 
 function assertSecrets() {
   if (!ACCESS_SECRET || !REFRESH_SECRET) {
@@ -19,17 +21,31 @@ function assertSecrets() {
 
 export function generateAccessToken(payload) {
   assertSecrets();
-  return jwt.sign(payload, ACCESS_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRES_IN });
+  return jwt.sign(payload, ACCESS_SECRET, {
+    algorithm: "HS256",
+    audience: ACCESS_TOKEN_AUDIENCE,
+    expiresIn: ACCESS_TOKEN_EXPIRES_IN,
+    issuer: TOKEN_ISSUER,
+  });
 }
 
 export function generateRefreshToken(payload) {
   assertSecrets();
-  return jwt.sign(payload, REFRESH_SECRET, { expiresIn: REFRESH_TOKEN_EXPIRES_IN });
+  return jwt.sign(payload, REFRESH_SECRET, {
+    algorithm: "HS256",
+    audience: REFRESH_TOKEN_AUDIENCE,
+    expiresIn: REFRESH_TOKEN_EXPIRES_IN,
+    issuer: TOKEN_ISSUER,
+  });
 }
 
 export function verifyRefreshToken(token) {
   assertSecrets();
-  return jwt.verify(token, REFRESH_SECRET);
+  return jwt.verify(token, REFRESH_SECRET, {
+    algorithms: ["HS256"],
+    audience: REFRESH_TOKEN_AUDIENCE,
+    issuer: TOKEN_ISSUER,
+  });
 }
 
 function assertOtpVerificationSecret() {

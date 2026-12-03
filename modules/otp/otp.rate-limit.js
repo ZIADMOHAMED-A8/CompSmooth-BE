@@ -43,3 +43,18 @@ export const passwordResetEmailWindowLimiter = rateLimit({
   keyGenerator: resetEmailKey,
   skip: (req) => req.body.purpose !== "PASSWORD_RESET",
 });
+
+function verifyEmailKey(req) {
+  const emailHash = createHash("sha256")
+    .update((req.body.email ?? "").toLowerCase())
+    .digest("hex");
+
+  return `VERIFY:${emailHash}`;
+}
+
+export const otpVerifyEmailLimiter = rateLimit({
+  ...commonOptions,
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  keyGenerator: verifyEmailKey,
+});

@@ -8,7 +8,7 @@ import {
   verifyOtpVerificationToken,
   verifyRefreshToken,
 } from "../../utils/jwt.js";
-import stripe from "../../utils/stripe.js";
+import { getStripeClient } from "../../utils/stripe.js";
 import { decodeAccessToken } from "../../utils/decodeToken.js";
 import { fetchUser } from "../../utils/fetchUser.js";
 function serializeUser(user) {
@@ -168,7 +168,10 @@ export async function resetPassword(req, res) {
   });
 
   if (!user) {
-    throw new AppError("User does not exist.", 404);
+    return res.status(200).json({
+      success: true,
+      message: "If an account exists with this email, your password has been reset.",
+    });
   }
 
   await prisma.users.update({
@@ -228,24 +231,17 @@ export async function changePassword(req, res) {
 
 export async function login(req, res) {
   const data = req.body;
-  const now = new Date();
 
   let existingUser = await fetchUser({
     email:data.email
   })
-  console.log(existingUser);
 
-  if (!existingUser) {
-    throw new AppError("User does not exist.", 404);
-  }
+  const passwordsMatching = existingUser
+    ? await compare(data.password, existingUser.password)
+    : false;
 
-  const passwordsMatching = await compare(
-    data.password,
-    existingUser.password
-  );
-
-  if (!passwordsMatching) {
-    throw new AppError("Wrong password.", 400);
+  if (!existingUser || !passwordsMatching) {
+    throw new AppError("Invalid email or password.", 401);
   }
 
   // existingUser = getUserPlan(existingUser);
@@ -369,7 +365,7 @@ export async function getProfile(req, res) {
 
 export async function updateProfile(req, res) {
   const userId = getAuthenticatedUserId(req);
-  const { email, name } = req.body;
+  const { name } = req.body;
   const currentUser = await prisma.users.findUnique({
     where: { id: userId },
     select: { id: true },
@@ -379,21 +375,9 @@ export async function updateProfile(req, res) {
     throw new AppError("User does not exist.", 404);
   }
 
-  if (email) {
-    const existingUser = await prisma.users.findUnique({
-      where: { email },
-      select: { id: true },
-    });
-
-    if (existingUser && existingUser.id !== userId) {
-      throw new AppError("Email is already registered.", 409);
-    }
-  }
-
   const user = await prisma.users.update({
     where: { id: userId },
     data: {
-      ...(email ? { email } : {}),
       ...(name ? { name } : {}),
     },
     select: {
@@ -415,16 +399,18 @@ export async function updateProfile(req, res) {
   });
 }
 
-function getCheckoutUrls(req) {
-  const fallbackBaseUrl = `${req.protocol}://${req.get("host")}`;
+function getCheckoutUrls() {
+  const { STRIPE_SUCCESS_URL: successUrl, STRIPE_CANCEL_URL: cancelUrl } =
+    process.env;
 
-  return {
-    successUrl:
-      process.env.STRIPE_SUCCESS_URL ||
-      `${fallbackBaseUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
-    cancelUrl:
-      process.env.STRIPE_CANCEL_URL || `${fallbackBaseUrl}/checkout/cancel`,
-  };
+  if (!successUrl || !cancelUrl) {
+    throw new AppError(
+      "STRIPE_SUCCESS_URL and STRIPE_CANCEL_URL must be configured.",
+      500
+    );
+  }
+
+  return { successUrl, cancelUrl };
 }
 
 function buildLineItem(plan) {
@@ -476,7 +462,7 @@ async function getSubscriptionPeriod(session) {
 
   const subscription =
     typeof session.subscription === "string"
-      ? await stripe.subscriptions.retrieve(session.subscription)
+      ? await getStripeClient().subscriptions.retrieve(session.subscription)
       : session.subscription;
 
   const startDate =
@@ -556,19 +542,19 @@ async function storeSuccessfulCheckout(session) {
       },
     });
 
-    // if (activePaidSubscriptions.length > 0) {
-    //   await tx.subscriptions.updateMany({
-    //     where: {
-    //       id: {
-    //         in: activePaidSubscriptions.map((subscription) => subscription.id),
-    //       },
-    //     },
-    //     data: {
-    //       status: "EXPIRED",
-    //       expirationDate: new Date(),
-    //     },
-    //   });
-    // }
+    if (activePaidSubscriptions.length > 0) {
+      await tx.subscriptions.updateMany({
+        where: {
+          id: {
+            in: activePaidSubscriptions.map((subscription) => subscription.id),
+          },
+        },
+        data: {
+          status: "EXPIRED",
+          expirationDate: new Date(),
+        },
+      });
+    }
 
     await tx.subscriptions.create({
       data: {
@@ -595,9 +581,6 @@ export async function createCheckoutSession(req, res,next) {
   const { planId } = req.body;
   const { userId } = decodeAccessToken(req);
   const {plan:currentPlan}=await getPlan(req)
-  console.log(currentPlan)
-  console.log(String(currentPlan.id))
-
   if(String(process.env.FREE_PLAN_ID)===String(planId)){
     return next(new AppError('you cant subscribe to free plan',400))
     
@@ -626,9 +609,9 @@ export async function createCheckoutSession(req, res,next) {
     throw new AppError("Plan does not exist.", 404);
   }
 
-  const { successUrl, cancelUrl } = getCheckoutUrls(req);
+  const { successUrl, cancelUrl } = getCheckoutUrls();
   const idempotencyKey = crypto.randomUUID()
-  const session = await stripe.checkout.sessions.create(
+  const session = await getStripeClient().checkout.sessions.create(
     {
       mode: "subscription",
       customer_email: user.email,
@@ -677,7 +660,7 @@ export async function stripeWebhook(req, res) {
   let event;
 
   try {
-    event = stripe.webhooks.constructEvent(req.body, signature, webhookSecret);
+    event = getStripeClient().webhooks.constructEvent(req.body, signature, webhookSecret);
   } catch (error) {
     throw new AppError(
       `Webhook signature verification failed: ${error.message}`,
@@ -724,7 +707,7 @@ export async function getUserPlan(req, res) {
     throw new AppError("Authentication token is required.", 401);
   }
 
-  const subscription = await getPlan(req);createCheckoutSession
+  const subscription = await getPlan(req);
 
   const now = new Date();
   const thisMonthStart = getMonthStart(now);
