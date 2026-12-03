@@ -2,18 +2,17 @@
 import { prisma } from "../../lib/prisma.ts";
 import { AppError } from "../../utils/AppError.js";
 
-const FAST_API_TIMEOUT_MS = 15_000;
+const FAST_API_TIMEOUT_MS = 95_000;
 const MAX_FAST_API_RESPONSE_BYTES = 1_000_000;
 
 function getFastApiBaseUrl() {
-  const baseUrl =
-    process.env.FAST_API_BACKEND_URL || process.env.fAST_API_BACKEND_URL;
+  const baseUrl = process.env.FAST_API_BACKEND_URL;
 
   if (!baseUrl) {
     throw new AppError("Property search is temporarily unavailable.", 503);
   }
 
-  return baseUrl.replace(/\/$/, "");
+  return baseUrl.trim().replace(/\/$/, "");
 }
 
 function getFastApiKey() {
@@ -26,7 +25,25 @@ function getFastApiKey() {
   return apiKey;
 }
 
+const COMPS_ERROR_MAP = {
+  SUBJECT_NOT_FOUND:   { message: "Property not found. Please verify the address and try again.", status: 404 },
+  NO_COMPS:            { message: "No comparable sales were found for this property.", status: 422 },
+  NON_DISCLOSURE_AREA: { message: "Sale prices are not publicly disclosed in this state.", status: 422 },
+  SUBJECT_INCOMPLETE:  { message: "This property is missing data needed to run comps.", status: 422 },
+  TIMEOUT:             { message: "Property search timed out. Please try again.", status: 504 },
+  BUSY:                { message: "Service is busy. Please try again shortly.", status: 503 },
+  DATA_SOURCE_ERROR:   { message: "Property data is temporarily unavailable. Please try again.", status: 503 },
+};
+
 async function requestComps(input) {
+  // Aggregate all cost fields into repairs — buying/holding/selling costs reduce
+  // the same MAO budget as repair costs; the engine has a single repairs field.
+  const { buying_costs = 0, holding_costs = 0, selling_costs = 0, ...compsInput } = input;
+  const payload = {
+    ...compsInput,
+    repairs: (compsInput.repairs ?? 0) + buying_costs + holding_costs + selling_costs,
+  };
+
   let response;
 
   try {
@@ -34,9 +51,9 @@ async function requestComps(input) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-api-key": getFastApiKey(),
+        "X-API-Key": getFastApiKey(),
       },
-      body: JSON.stringify(input),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(FAST_API_TIMEOUT_MS),
     });
   } catch (error) {
@@ -69,11 +86,10 @@ async function requestComps(input) {
   }
 
   if (!response.ok) {
-    // Upstream error bodies can contain implementation details. Keep them out
-    // of the public API response and report a task-oriented message instead.
+    const mapped = COMPS_ERROR_MAP[data?.detail?.code];
     throw new AppError(
-      "We couldn't complete the property search. Please check the address and try again.",
-      502
+      mapped?.message ?? "We couldn't complete the property search. Please check the address and try again.",
+      mapped?.status ?? 502
     );
   }
 
@@ -204,7 +220,7 @@ function buildPropertyData(input, compsResult) {
   );
 
   return {
-    propertyId: toString(property.property_id),
+    propertyId: toString(property.property_id ?? address),
     address,
     city: toString(addressParts.city),
     state: toString(addressParts.state),
@@ -216,7 +232,7 @@ function buildPropertyData(input, compsResult) {
     sqft: Math.round(toNumber(property.sqft)),
     year_bulit: Math.round(toNumber(property.year_built)),
     mao: Math.round(toNumber(mao)),
-    property_type: "single_family",
+    property_type: property.property_class ?? "single_family",
   };
 }
 
