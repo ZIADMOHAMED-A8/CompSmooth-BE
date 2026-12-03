@@ -5,6 +5,7 @@ import { requestOtp, verifyOtp } from "./otp.service.js";
 import { requestOtpSchema, verifyOtpSchema } from "./otp.validation.js";
 import {
   otpRequestIpLimiter,
+  otpVerifyEmailLimiter,
   passwordResetEmailCooldownLimiter,
   passwordResetEmailWindowLimiter,
 } from "./otp.rate-limit.js";
@@ -19,6 +20,6 @@ router.post(
   passwordResetEmailWindowLimiter,
   asyncWrapper(requestOtp)
 );
-router.post("/verify", validate(verifyOtpSchema), asyncWrapper(verifyOtp));
+router.post("/verify", validate(verifyOtpSchema), otpVerifyEmailLimiter, asyncWrapper(verifyOtp));
 
 export default router;

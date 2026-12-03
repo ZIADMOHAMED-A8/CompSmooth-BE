@@ -10,7 +10,7 @@ function getFastApiBaseUrl() {
     process.env.FAST_API_BACKEND_URL || process.env.fAST_API_BACKEND_URL;
 
   if (!baseUrl) {
-    throw new AppError("FAST_API_BACKEND_URL is not configured.", 500);
+    throw new AppError("Property search is temporarily unavailable.", 503);
   }
 
   return baseUrl.replace(/\/$/, "");
@@ -20,7 +20,7 @@ function getFastApiKey() {
   const apiKey = process.env.FAST_API_BACKEND_API_KEY;
 
   if (!apiKey) {
-    throw new AppError("FAST_API_BACKEND_API_KEY is not configured.", 500);
+    throw new AppError("Property search is temporarily unavailable.", 503);
   }
 
   return apiKey;
@@ -41,15 +41,21 @@ async function requestComps(input) {
     });
   } catch (error) {
     if (error?.name === "TimeoutError" || error?.name === "AbortError") {
-      throw new AppError("FastAPI comps backend timed out.", 504);
+      throw new AppError(
+        "Property search is taking longer than expected. Please try again.",
+        504
+      );
     }
 
-    throw new AppError("FastAPI comps backend is unavailable.", 502);
+    throw new AppError(
+      "Property search is temporarily unavailable. Please try again shortly.",
+      502
+    );
   }
 
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_FAST_API_RESPONSE_BYTES) {
-    throw new AppError("FastAPI comps backend returned an oversized response.", 502);
+    throw new AppError("We couldn't process the property search result. Please try again.", 502);
   }
 
   const responseText = await readResponseText(response);
@@ -58,20 +64,17 @@ async function requestComps(input) {
     try {
       data = JSON.parse(responseText);
     } catch {
-      throw new AppError(
-        "FastAPI comps backend returned invalid JSON.",
-        502
-      );
+      throw new AppError("We couldn't process the property search result. Please try again.", 502);
     }
   }
 
   if (!response.ok) {
-    const message =
-      data?.detail ||
-      data?.message ||
-      `FastAPI comps backend failed with status ${response.status}.`;
-
-    throw new AppError(message, 502);
+    // Upstream error bodies can contain implementation details. Keep them out
+    // of the public API response and report a task-oriented message instead.
+    throw new AppError(
+      "We couldn't complete the property search. Please check the address and try again.",
+      502
+    );
   }
 
   return data;
@@ -96,7 +99,7 @@ async function readResponseText(response) {
     totalBytes += value.byteLength;
     if (totalBytes > MAX_FAST_API_RESPONSE_BYTES) {
       await reader.cancel();
-      throw new AppError("FastAPI comps backend returned an oversized response.", 502);
+      throw new AppError("We couldn't process the property search result. Please try again.", 502);
     }
 
     text += decoder.decode(value, { stream: true });
@@ -117,12 +120,12 @@ function parseAddressParts(address) {
   };
 }
 
-function toNumber(value, fieldName) {
+function toNumber(value) {
   const number = Number(value);
 
   if (!Number.isFinite(number)) {
     throw new AppError(
-      `FastAPI comps response is missing valid field: ${fieldName}.`,
+      "We couldn't process the property search result. Please try again.",
       502
     );
   }
@@ -130,10 +133,10 @@ function toNumber(value, fieldName) {
   return number;
 }
 
-function toString(value, fieldName) {
+function toString(value) {
   if (value === null || value === undefined) {
     throw new AppError(
-      `FastAPI comps response is missing valid field: ${fieldName}.`,
+      "We couldn't process the property search result. Please try again.",
       502
     );
   }
@@ -142,7 +145,7 @@ function toString(value, fieldName) {
 
   if (string.length === 0) {
     throw new AppError(
-      `FastAPI comps response is missing valid field: ${fieldName}.`,
+      "We couldn't process the property search result. Please try again.",
       502
     );
   }
@@ -150,14 +153,14 @@ function toString(value, fieldName) {
   return string;
 }
 
-function getRequiredObject(value, fieldName) {
+function getRequiredObject(value) {
   if (
     !value ||
     typeof value !== "object" ||
     Array.isArray(value)
   ) {
     throw new AppError(
-      `FastAPI comps response is missing valid field: ${fieldName}.`,
+      "We couldn't process the property search result. Please try again.",
       502
     );
   }
@@ -170,7 +173,7 @@ function firstDefined(...values) {
 }
 
 function unwrapCompsResult(compsResult) {
-  const result = getRequiredObject(compsResult, "response");
+  const result = getRequiredObject(compsResult);
 
   if (result.subject) {
     return result;
@@ -189,12 +192,9 @@ function unwrapCompsResult(compsResult) {
 
 function buildPropertyData(input, compsResult) {
   const result = unwrapCompsResult(compsResult);
-  const property = getRequiredObject(result.subject, "subject");
-  const deal = getRequiredObject(result.deal, "deal");
-  const address = toString(
-    result.address ?? input.address,
-    "address"
-  );
+  const property = getRequiredObject(result.subject);
+  const deal = getRequiredObject(result.deal);
+  const address = toString(result.address ?? input.address);
   const addressParts = parseAddressParts(address);
   const mao = firstDefined(
     deal.mao,
@@ -204,57 +204,18 @@ function buildPropertyData(input, compsResult) {
   );
 
   return {
-    propertyId: toString(
-      property.property_id,
-      "property_id"
-    ),
-
+    propertyId: toString(property.property_id),
     address,
-
-    city: toString(
-      addressParts.city,
-      "city"
-    ),
-
-    state: toString(
-      addressParts.state,
-      "state"
-    ),
-
-    zip: toString(
-      addressParts.zip,
-      "zip"
-    ),
-
-    latitude: toNumber(
-      property.latitude,
-      "latitude"
-    ),
-
-    longitude: toNumber(
-      property.longitude,
-      "longitude"
-    ),
-
-    beds: Math.round(
-      toNumber(property.beds, "beds")
-    ),
-
-    baths: toNumber(
-      property.baths,
-      "baths"
-    ),
-
-    sqft: Math.round(
-      toNumber(property.sqft, "sqft")
-    ),
-
-    year_bulit: Math.round(
-      toNumber(property.year_built, "year_built")
-    ),
-
-    mao: Math.round(toNumber(mao, "deal.mao")),
-
+    city: toString(addressParts.city),
+    state: toString(addressParts.state),
+    zip: toString(addressParts.zip),
+    latitude: toNumber(property.latitude),
+    longitude: toNumber(property.longitude),
+    beds: Math.round(toNumber(property.beds)),
+    baths: toNumber(property.baths),
+    sqft: Math.round(toNumber(property.sqft)),
+    year_bulit: Math.round(toNumber(property.year_built)),
+    mao: Math.round(toNumber(mao)),
     property_type: "single_family",
   };
 }

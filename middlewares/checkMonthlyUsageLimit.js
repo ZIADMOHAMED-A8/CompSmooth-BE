@@ -56,34 +56,3 @@ export default async function checkMonthlyUsageLimit(req, res, next) {
     next(error);
   }
 }
-
-function getPlanRank(subscription) {
-  switch (subscription.plan?.plan) {
-    case "SUPER":
-      return 3;
-    case "PRO":
-      return 2;
-    case "FREE":
-      return 1;
-    default:
-      return 0;
-  }
-}
-
-function getExpirationTime(subscription) {
-  return subscription.expirationDate
-    ? subscription.expirationDate.getTime()
-    : Number.MAX_SAFE_INTEGER;
-}
-
-function getEffectiveSubscription(subscriptions = []) {
-  return [...subscriptions].sort((a, b) => {
-    const planRankDiff = getPlanRank(b) - getPlanRank(a);
-
-    if (planRankDiff !== 0) {
-      return planRankDiff;
-    }
-
-    return getExpirationTime(b) - getExpirationTime(a);
-  })[0];
-}

@@ -16,7 +16,6 @@ const runCompsMiddlewares = [
 ];
 
 router.post("/property", runCompsMiddlewares);
-router.post("/propety", runCompsMiddlewares);
 router.get(
   "/properties",
   authorize(["USER"]),

@@ -62,15 +62,10 @@ export const createCheckoutSessionSchema = z.object({
 export const updateProfileSchema = z.object({
   body: z
     .object({
-      email: z
-        .string()
-        .trim()
-        .toLowerCase()
-        .email("A valid email is required.")
-        .optional(),
       name: z.string().trim().min(1, "Name is required.").optional(),
     })
+    .strict()
     .refine((data) => Object.keys(data).length > 0, {
-      message: "At least one profile field is required.",
+      message: "A name is required to update the profile.",
     }),
 });

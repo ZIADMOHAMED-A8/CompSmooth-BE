@@ -168,7 +168,10 @@ export async function resetPassword(req, res) {
   });
 
   if (!user) {
-    throw new AppError("User does not exist.", 404);
+    return res.status(200).json({
+      success: true,
+      message: "If an account exists with this email, your password has been reset.",
+    });
   }
 
   await prisma.users.update({
@@ -228,22 +231,17 @@ export async function changePassword(req, res) {
 
 export async function login(req, res) {
   const data = req.body;
-  const now = new Date();
 
   let existingUser = await fetchUser({
     email:data.email
   })
-  if (!existingUser) {
-    throw new AppError("User does not exist.", 404);
-  }
 
-  const passwordsMatching = await compare(
-    data.password,
-    existingUser.password
-  );
+  const passwordsMatching = existingUser
+    ? await compare(data.password, existingUser.password)
+    : false;
 
-  if (!passwordsMatching) {
-    throw new AppError("Wrong password.", 400);
+  if (!existingUser || !passwordsMatching) {
+    throw new AppError("Invalid email or password.", 401);
   }
 
   // existingUser = getUserPlan(existingUser);
@@ -367,7 +365,7 @@ export async function getProfile(req, res) {
 
 export async function updateProfile(req, res) {
   const userId = getAuthenticatedUserId(req);
-  const { email, name } = req.body;
+  const { name } = req.body;
   const currentUser = await prisma.users.findUnique({
     where: { id: userId },
     select: { id: true },
@@ -377,21 +375,9 @@ export async function updateProfile(req, res) {
     throw new AppError("User does not exist.", 404);
   }
 
-  if (email) {
-    const existingUser = await prisma.users.findUnique({
-      where: { email },
-      select: { id: true },
-    });
-
-    if (existingUser && existingUser.id !== userId) {
-      throw new AppError("Email is already registered.", 409);
-    }
-  }
-
   const user = await prisma.users.update({
     where: { id: userId },
     data: {
-      ...(email ? { email } : {}),
       ...(name ? { name } : {}),
     },
     select: {
@@ -556,19 +542,19 @@ async function storeSuccessfulCheckout(session) {
       },
     });
 
-    // if (activePaidSubscriptions.length > 0) {
-    //   await tx.subscriptions.updateMany({
-    //     where: {
-    //       id: {
-    //         in: activePaidSubscriptions.map((subscription) => subscription.id),
-    //       },
-    //     },
-    //     data: {
-    //       status: "EXPIRED",
-    //       expirationDate: new Date(),
-    //     },
-    //   });
-    // }
+    if (activePaidSubscriptions.length > 0) {
+      await tx.subscriptions.updateMany({
+        where: {
+          id: {
+            in: activePaidSubscriptions.map((subscription) => subscription.id),
+          },
+        },
+        data: {
+          status: "EXPIRED",
+          expirationDate: new Date(),
+        },
+      });
+    }
 
     await tx.subscriptions.create({
       data: {
@@ -721,7 +707,7 @@ export async function getUserPlan(req, res) {
     throw new AppError("Authentication token is required.", 401);
   }
 
-  const subscription = await getPlan(req);createCheckoutSession
+  const subscription = await getPlan(req);
 
   const now = new Date();
   const thisMonthStart = getMonthStart(now);

@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import helmet from "helmet";
 import expressSanitizer from "express-sanitizer";
 import { rateLimit } from "express-rate-limit";
 import propertyController from "./modules/property/property.controller.js";
@@ -31,6 +32,8 @@ function getTrustProxyHops() {
 // Configure this to the exact number of trusted reverse proxies in production.
 // Leaving it at zero prevents clients from spoofing their IP via X-Forwarded-For.
 app.set("trust proxy", getTrustProxyHops());
+
+app.use(helmet());
 
 // Apply one shared per-IP limit before any route, including the webhook and
 // health endpoint. The in-memory store is appropriate for a single instance.

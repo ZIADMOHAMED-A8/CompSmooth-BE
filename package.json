@@ -25,6 +25,7 @@
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
     "express-sanitizer": "^1.0.6",
+    "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1",
     "resend": "^6.34.1",
