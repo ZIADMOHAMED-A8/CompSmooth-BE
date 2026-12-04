@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
+import cors from "cors";
 import expressSanitizer from "express-sanitizer";
 import { rateLimit } from "express-rate-limit";
 import propertyController from "./modules/property/property.controller.js";
@@ -34,6 +35,22 @@ function getTrustProxyHops() {
 app.set("trust proxy", getTrustProxyHops());
 
 app.use(helmet());
+
+// Only these browser origins may call the API. Override with a
+// comma-separated CORS_ORIGINS env var if more are needed.
+const allowedOrigins = (process.env.CORS_ORIGINS || "https://www.compsmooth.site")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: allowedOrigins,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    maxAge: 600,
+  })
+);
 
 // Apply one shared per-IP limit before any route, including the webhook and
 // health endpoint. The in-memory store is appropriate for a single instance.
