@@ -38,7 +38,7 @@ app.use(helmet());
 
 // Only these browser origins may call the API. Override with a
 // comma-separated CORS_ORIGINS env var if more are needed.
-const allowedOrigins = (process.env.CORS_ORIGINS || "https://www.compsmooth.site")
+const allowedOrigins = (process.env.CORS_ORIGINS || "https://www.compsmooth.site,https://compsmooth.site")
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
