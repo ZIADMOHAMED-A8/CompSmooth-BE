@@ -5,7 +5,7 @@ import expressSanitizer from "express-sanitizer";
 import { rateLimit } from "express-rate-limit";
 import propertyController from "./modules/property/property.controller.js";
 import userController from "./modules/user/user.controller.js";
-import { stripeWebhook } from "./modules/user/user.service.js";
+import { paddleWebhook } from "./modules/user/user.service.js";
 import asyncWrapper from "./middlewares/asyncWrapper.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import plansController from "./modules/plans/plans.controller.js";
@@ -53,9 +53,9 @@ const apiRateLimiter = rateLimit({
 app.use(apiRateLimiter);
 
 app.post(
-  "/api/users/stripe-webhook",
+  "/api/users/paddle-webhook",
   express.raw({ type: "application/json" }),
-  asyncWrapper(stripeWebhook)
+  asyncWrapper(paddleWebhook)
 );
 
 function sanitizeInput(value, sanitize, key = "") {

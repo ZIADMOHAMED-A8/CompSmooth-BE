@@ -8,7 +8,7 @@ import {
   verifyOtpVerificationToken,
   verifyRefreshToken,
 } from "../../utils/jwt.js";
-import { getStripeClient } from "../../utils/stripe.js";
+import { getPaddleClient } from "../../utils/paddle.js";
 import { decodeAccessToken } from "../../utils/decodeToken.js";
 import { fetchUser } from "../../utils/fetchUser.js";
 function serializeUser(user) {
@@ -400,46 +400,23 @@ export async function updateProfile(req, res) {
 }
 
 function getCheckoutUrls() {
-  const { STRIPE_SUCCESS_URL: successUrl, STRIPE_CANCEL_URL: cancelUrl } =
-    process.env;
+  const successUrl = process.env.PADDLE_SUCCESS_URL;
 
-  if (!successUrl || !cancelUrl) {
-    throw new AppError(
-      "STRIPE_SUCCESS_URL and STRIPE_CANCEL_URL must be configured.",
-      500
-    );
+  if (!successUrl) {
+    throw new AppError("PADDLE_SUCCESS_URL must be configured.", 500);
   }
 
-  return { successUrl, cancelUrl };
+  return { successUrl };
 }
 
-function buildLineItem(plan) {
-  if (plan.price.startsWith("price_")) {
-    return {
-      price: plan.price,
-      quantity: 1,
-    };
+function buildPaddleItem(plan) {
+  if (!plan.paddlePriceId?.startsWith("pri_")) {
+    throw new AppError(
+      "Plan does not have a Paddle price ID configured. Set paddlePriceId in the plans table.",
+      400
+    );
   }
-
-  const numericPrice = Number(plan.price);
-
-  if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
-    throw new AppError("Selected plan is not payable.", 400);
-  }
-
-  return {
-    price_data: {
-      currency: process.env.STRIPE_CURRENCY || "usd",
-      product_data: {
-        name: `${plan.plan} plan`,
-      },
-      recurring: {
-        interval: "month",
-      },
-      unit_amount: Math.round(numericPrice * 100),
-    },
-    quantity: 1,
-  };
+  return { priceId: plan.paddlePriceId, quantity: 1 };
 }
 
 function addMonths(date, months) {
@@ -452,48 +429,44 @@ function unixToDate(timestamp) {
   return Number.isFinite(timestamp) ? new Date(timestamp * 1000) : null;
 }
 
-async function getSubscriptionPeriod(session) {
-  if (!session.subscription) {
+async function getSubscriptionPeriod(transaction) {
+  if (!transaction.subscriptionId) {
     return {
       startDate: new Date(),
       expirationDate: addMonths(new Date(), 1),
     };
   }
 
-  const subscription =
-    typeof session.subscription === "string"
-      ? await getStripeClient().subscriptions.retrieve(session.subscription)
-      : session.subscription;
+  const subscription = await getPaddleClient().subscriptions.get(
+    transaction.subscriptionId
+  );
 
-  const startDate =
-    unixToDate(subscription.current_period_start) ||
-    unixToDate(subscription.start_date) ||
-    new Date();
-  const expirationDate =
-    unixToDate(subscription.current_period_end) || addMonths(startDate, 1);
+  const startDate = subscription.currentBillingPeriod?.startsAt
+    ? new Date(subscription.currentBillingPeriod.startsAt)
+    : new Date();
+  const expirationDate = subscription.currentBillingPeriod?.endsAt
+    ? new Date(subscription.currentBillingPeriod.endsAt)
+    : addMonths(startDate, 1);
 
-  return {
-    startDate,
-    expirationDate,
-  };
+  return { startDate, expirationDate };
 }
 
-async function storeSuccessfulCheckout(session) {
-  const userId = session.metadata?.userId || session.client_reference_id;
-  const planId = session.metadata?.planId;
+async function storeSuccessfulCheckout(transaction) {
+  const userId = transaction.customData?.userId;
+  const planId = transaction.customData?.planId;
 
   if (!userId || !planId) {
     throw new AppError(
-      "Stripe checkout session is missing user or plan metadata.",
+      "Paddle transaction is missing user or plan metadata.",
       400
     );
   }
 
-  if (session.mode !== "subscription") {
+  if (!transaction.subscriptionId) {
     return;
   }
 
-  if (session.payment_status && session.payment_status !== "paid") {
+  if (transaction.status !== "completed") {
     return;
   }
 
@@ -510,16 +483,16 @@ async function storeSuccessfulCheckout(session) {
 
   if (!user || !plan) {
     throw new AppError(
-      "Stripe checkout session references an unknown user or plan.",
+      "Paddle transaction references an unknown user or plan.",
       400
     );
   }
 
-  const { startDate, expirationDate } = await getSubscriptionPeriod(session);
+  const { startDate, expirationDate } = await getSubscriptionPeriod(transaction);
 
   await prisma.$transaction(async (tx) => {
     const existingPayment = await tx.payments.findUnique({
-      where: { id: session.id },
+      where: { id: transaction.id },
       select: { id: true },
     });
 
@@ -568,28 +541,28 @@ async function storeSuccessfulCheckout(session) {
 
     await tx.payments.create({
       data: {
-        id: session.id,
+        id: transaction.id,
         userId,
-        amount: Math.round((session.amount_total ?? 0) / 100),
-        status: session.payment_status || "paid",
+        amount: Math.round(Number(transaction.details?.totals?.grandTotal ?? 0) / 100),
+        status: "paid",
       },
     });
   });
 }
 
-export async function createCheckoutSession(req, res,next) {
+export async function createCheckoutSession(req, res, next) {
   const { planId } = req.body;
   const { userId } = decodeAccessToken(req);
-  const {plan:currentPlan}=await getPlan(req)
-  if(String(process.env.FREE_PLAN_ID)===String(planId)){
-    return next(new AppError('you cant subscribe to free plan',400))
-    
-  }
-  if(String(currentPlan.id)===String(planId)){
-    return next(new AppError('you are already subscribed to this plan',400))
-    
+  const { plan: currentPlan } = await getPlan(req);
 
+  if (String(process.env.FREE_PLAN_ID) === String(planId)) {
+    return next(new AppError("you cant subscribe to free plan", 400));
   }
+
+  if (String(currentPlan.id) === String(planId)) {
+    return next(new AppError("you are already subscribed to this plan", 400));
+  }
+
   const [user, plan] = await Promise.all([
     prisma.users.findUnique({
       where: { id: userId },
@@ -597,7 +570,7 @@ export async function createCheckoutSession(req, res,next) {
     }),
     prisma.plans.findUnique({
       where: { id: planId },
-      select: { id: true, plan: true, price: true },
+      select: { id: true, plan: true, price: true, paddlePriceId: true },
     }),
   ]);
 
@@ -609,58 +582,44 @@ export async function createCheckoutSession(req, res,next) {
     throw new AppError("Plan does not exist.", 404);
   }
 
-  const { successUrl, cancelUrl } = getCheckoutUrls();
-  const idempotencyKey = crypto.randomUUID()
-  const session = await getStripeClient().checkout.sessions.create(
-    {
-      mode: "subscription",
-      customer_email: user.email,
-      client_reference_id: user.id,
-      line_items: [buildLineItem(plan)],
-      success_url: successUrl,
-      cancel_url: cancelUrl,
-      metadata: {
-        userId: user.id,
-        planId: plan.id,
-      },
-      subscription_data: {
-        metadata: {
-          userId: user.id,
-          planId: plan.id,
-        },
-      },
-    },
-    {
-      idempotencyKey
-    }
-  );
+  const { successUrl } = getCheckoutUrls();
+
+  const transaction = await getPaddleClient().transactions.create({
+    items: [buildPaddleItem(plan)],
+    customData: { userId: user.id, planId: plan.id },
+    checkout: { url: successUrl },
+  });
 
   res.status(201).json({
     success: true,
     data: {
-      sessionId: session.id,
-      url: session.url,
+      sessionId: transaction.id,
+      url: transaction.checkout.url,
     },
   });
 }
 
-export async function stripeWebhook(req, res) {
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+export async function paddleWebhook(req, res) {
+  const webhookSecret = process.env.paddle_webhook_secret;
 
   if (!webhookSecret) {
-    throw new AppError("STRIPE_WEBHOOK_SECRET is not configured.", 500);
+    throw new AppError("paddle_webhook_secret is not configured.", 500);
   }
 
-  const signature = req.headers["stripe-signature"];
+  const signature = req.headers["paddle-signature"];
 
   if (!signature) {
-    throw new AppError("Missing Stripe signature.", 400);
+    throw new AppError("Missing Paddle signature.", 400);
   }
 
   let event;
 
   try {
-    event = getStripeClient().webhooks.constructEvent(req.body, signature, webhookSecret);
+    event = getPaddleClient().webhooks.unmarshal(
+      req.body.toString(),
+      webhookSecret,
+      signature
+    );
   } catch (error) {
     throw new AppError(
       `Webhook signature verification failed: ${error.message}`,
@@ -668,10 +627,9 @@ export async function stripeWebhook(req, res) {
     );
   }
 
-  switch (event.type) {
-    case "checkout.session.completed":
-    case "checkout.session.async_payment_succeeded":
-      await storeSuccessfulCheckout(event.data.object);
+  switch (event.eventType) {
+    case "transaction.completed":
+      await storeSuccessfulCheckout(event.data);
       break;
     default:
       break;
