@@ -1,4 +1,4 @@
-import { prisma } from "../lib/prisma.ts";
+import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { decodeAccessToken } from "../utils/decodeToken.js";
 import { fetchUser } from "../utils/fetchUser.js";

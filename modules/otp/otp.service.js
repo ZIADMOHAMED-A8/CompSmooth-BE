@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { prisma } from "../../lib/prisma.ts";
+import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/AppError.js";
 import { compareOtp, hashOtp } from "../../utils/hash.js";
 import { sendOtpEmail } from "../../utils/email.js";

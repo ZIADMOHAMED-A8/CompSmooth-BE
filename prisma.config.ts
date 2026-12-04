@@ -1,6 +1,6 @@
 // Loads DATABASE_URL from .env for Prisma CLI commands
 import "dotenv/config";
-import { defineConfig, env } from "prisma/config";
+import { defineConfig } from "prisma/config";
 
 export default defineConfig({
   schema: "prisma/schema.prisma",
@@ -8,6 +8,7 @@ export default defineConfig({
     path: "prisma/migrations",
   },
   datasource: {
-    url: env("DATABASE_URL"),
+    // process.env (not env()) so `prisma generate` works without DATABASE_URL at build time
+    url: process.env.DATABASE_URL ?? "",
   },
 });

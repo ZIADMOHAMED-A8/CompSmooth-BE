@@ -1,4 +1,4 @@
-import { prisma } from "../lib/prisma.ts";
+import { prisma } from "../lib/prisma.js";
 
 async function main() {
   await prisma.$queryRaw`SELECT 1 AS ok`;
