@@ -11,5 +11,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["lib/**/*.ts", "scripts/**/*.ts", "generated/**/*.ts"]
+  "include": ["scripts/**/*.ts", "generated/**/*.ts"]
 }

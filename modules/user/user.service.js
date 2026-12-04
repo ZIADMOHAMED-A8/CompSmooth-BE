@@ -1,5 +1,5 @@
 import { compare } from "bcryptjs";
-import { prisma } from "../../lib/prisma.ts";
+import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/AppError.js";
 import { compareToken, hashPassword, hashToken } from "../../utils/hash.js";
 import {

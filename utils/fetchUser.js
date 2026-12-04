@@ -1,4 +1,4 @@
-import { prisma } from "../lib/prisma";
+import { prisma } from "../lib/prisma.js";
 
 function getPlanRank(subscription) {
   switch (subscription.plan?.plan) {

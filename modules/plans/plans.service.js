@@ -1,4 +1,4 @@
-import { prisma } from "../../lib/prisma.ts";
+import { prisma } from "../../lib/prisma.js";
 
 const getPlans = async (req, res) => {
   const plans = await prisma.plans.findMany({

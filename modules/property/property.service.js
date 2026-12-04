@@ -1,5 +1,5 @@
 
-import { prisma } from "../../lib/prisma.ts";
+import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/AppError.js";
 
 const FAST_API_TIMEOUT_MS = 95_000;
