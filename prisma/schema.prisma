@@ -43,6 +43,7 @@ model Plans {
   id                    String          @id @default(uuid())
   plan                  plansEnum
   price                 String
+  paddlePriceId         String?
   monthly_request_limit Int
   subscriptions         Subscriptions[]
 }
