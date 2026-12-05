@@ -597,32 +597,56 @@ export async function paddleWebhook(req, res) {
   }
 
   const signature = req.headers["paddle-signature"];
+  const rawBody = Buffer.isBuffer(req.body) ? req.body.toString() : String(req.body ?? "");
+
+  // DEBUG: log every delivery from Paddle. Payloads can include customer
+  // details (e.g. email), so remove or reduce this once debugging is done.
+  console.log("[paddle-webhook] received", {
+    hasSignature: Boolean(signature),
+    contentType: req.headers["content-type"],
+    bodyLength: rawBody.length,
+  });
+  console.log("[paddle-webhook] raw body:", rawBody);
 
   if (!signature) {
+    console.warn("[paddle-webhook] rejected: missing Paddle-Signature header");
     throw new AppError("Missing Paddle signature.", 400);
   }
 
   let event;
 
   try {
-    event = getPaddleClient().webhooks.unmarshal(
-      req.body.toString(),
-      webhookSecret,
-      signature
-    );
+    // unmarshal is async: without await, a bad signature is never caught and
+    // event is a Promise (so event.eventType is undefined).
+    event = await getPaddleClient().webhooks.unmarshal(rawBody, webhookSecret, signature);
   } catch (error) {
+    console.warn("[paddle-webhook] rejected: signature verification failed:", error.message);
     throw new AppError(
       `Webhook signature verification failed: ${error.message}`,
       400
     );
   }
 
-  switch (event.eventType) {
-    case "transaction.completed":
-      await storeSuccessfulCheckout(event.data);
-      break;
-    default:
-      break;
+  console.log("[paddle-webhook] verified event", {
+    eventId: event.eventId,
+    eventType: event.eventType,
+    occurredAt: event.occurredAt,
+  });
+  console.log("[paddle-webhook] event data:", JSON.stringify(event.data, null, 2));
+
+  try {
+    switch (event.eventType) {
+      case "transaction.completed":
+        await storeSuccessfulCheckout(event.data);
+        console.log("[paddle-webhook] stored checkout for transaction", event.data?.id);
+        break;
+      default:
+        console.log("[paddle-webhook] ignored event type", event.eventType);
+        break;
+    }
+  } catch (error) {
+    console.error("[paddle-webhook] failed to process", event.eventType, event.eventId, error);
+    throw error;
   }
 
   res.status(200).json({ received: true });
