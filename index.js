@@ -52,8 +52,17 @@ app.use(
   })
 );
 
-// Apply one shared per-IP limit before any route, including the webhook and
-// health endpoint. The in-memory store is appropriate for a single instance.
+// Paddle webhook: mounted before the rate limiter so Paddle's deliveries and
+// retries are never throttled (they are authenticated by signature), and before
+// the JSON body parser because signature verification needs the raw body.
+app.post(
+  "/api/users/paddle-webhook",
+  express.raw({ type: "application/json" }),
+  asyncWrapper(paddleWebhook)
+);
+
+// Apply one shared per-IP limit to every other route, including the health
+// endpoint. The in-memory store is appropriate for a single instance.
 const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 20,
@@ -68,12 +77,6 @@ const apiRateLimiter = rateLimit({
 });
 
 app.use(apiRateLimiter);
-
-app.post(
-  "/api/users/paddle-webhook",
-  express.raw({ type: "application/json" }),
-  asyncWrapper(paddleWebhook)
-);
 
 function sanitizeInput(value, sanitize, key = "") {
   if (key.toLowerCase().includes("password")) {
