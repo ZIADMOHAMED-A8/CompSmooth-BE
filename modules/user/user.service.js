@@ -399,16 +399,6 @@ export async function updateProfile(req, res) {
   });
 }
 
-function getCheckoutUrls() {
-  const successUrl = process.env.PADDLE_SUCCESS_URL;
-
-  if (!successUrl) {
-    throw new AppError("PADDLE_SUCCESS_URL must be configured.", 500);
-  }
-
-  return { successUrl };
-}
-
 function buildPaddleItem(plan) {
   if (!plan.paddlePriceId?.startsWith("pri_")) {
     throw new AppError(
@@ -582,12 +572,12 @@ export async function createCheckoutSession(req, res, next) {
     throw new AppError("Plan does not exist.", 404);
   }
 
-  const { successUrl } = getCheckoutUrls();
-
+  // No checkout.url: Paddle then uses the default payment link set in the
+  // dashboard (https://www.compsmooth.site/checkout), and returns it with
+  // ?_ptxn=<transaction id> so that page can open this transaction.
   const transaction = await getPaddleClient().transactions.create({
     items: [buildPaddleItem(plan)],
     customData: { userId: user.id, planId: plan.id },
-    checkout: { url: successUrl },
   });
 
   res.status(201).json({
